@@ -24,6 +24,9 @@ class AlarmService {
   static const _channel = MethodChannel(
     'com.motataiwadyouth.namaz_reminder/alarm',
   );
+  static const _iosChannel = MethodChannel(
+    'com.motataiwadyouth.namaz_reminder/ios_alarm',
+  );
 
   final PrayerTimeService _prayerTimeService;
   final NotificationService _notificationService;
@@ -129,6 +132,34 @@ class AlarmService {
     }
 
     if (Platform.isIOS) {
+      final now = DateTime.now();
+      final todaySchedule = _prayerTimeService.calculateForDate(
+        now,
+        prayerSettings,
+      );
+      final tomorrowSchedule = _prayerTimeService.calculateForDate(
+        now.add(const Duration(days: 1)),
+        prayerSettings,
+      );
+      final todayAlarm = alarmSettings.resolveTriggerForSchedule(todaySchedule);
+      final tomorrowAlarm = alarmSettings.resolveTriggerForSchedule(
+        tomorrowSchedule,
+      );
+      final primaryTrigger =
+          (todayAlarm != null && todayAlarm.isAfter(now))
+          ? todayAlarm
+          : tomorrowAlarm;
+
+      if (primaryTrigger != null) {
+        try {
+          await _iosChannel.invokeMethod('scheduleFajrAlarm', {
+            'triggerAtMillis': primaryTrigger.millisecondsSinceEpoch,
+            'title': 'Fajr Wake-Up Alarm',
+            'body': 'It is time to wake up for Fajr Salah.',
+            'snoozeMinutes': alarmSettings.snoozeMinutes,
+          });
+        } catch (_) {}
+      }
       await _notificationService.syncIosFajrFallback(
         alarmSettings: alarmSettings,
         prayerSettings: prayerSettings,
@@ -204,6 +235,9 @@ class AlarmService {
 
   Future<void> cancelFajrAlarm() async {
     if (Platform.isIOS) {
+      try {
+        await _iosChannel.invokeMethod('cancelFajrAlarm');
+      } catch (_) {}
       await _notificationService.syncIosFajrFallback(
         alarmSettings: AlarmSettings.defaults().copyWith(enabled: false),
         prayerSettings: PrayerSettings.defaults(),
@@ -217,6 +251,14 @@ class AlarmService {
   }
 
   Future<String> triggerTestAlarm(AlarmSettings alarmSettings) async {
+    if (Platform.isIOS) {
+      try {
+        final res = await _iosChannel.invokeMethod<String>('triggerTestAlarm');
+        return res ?? 'ios_notification';
+      } catch (_) {
+        return 'ios_notification';
+      }
+    }
     if (!Platform.isAndroid) return 'ios_notification';
     try {
       final result = await _channel.invokeMethod<String>('triggerTestAlarm', {
